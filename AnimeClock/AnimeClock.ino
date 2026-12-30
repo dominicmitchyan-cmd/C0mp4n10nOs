@@ -39,7 +39,7 @@ bool macConnected = false;
 bool wifiSynced = false;
 
 int hours = 11;
-int minutes = 12;
+int minutes = 22;
 int seconds = 0;
 String currentDateStr = "WED 30 DEC";
 
@@ -310,53 +310,6 @@ void loop() {
         hours = (hours + 1) % 24;
         syncFromNTP();
       }
-    }
-    if (currentMode == MODE_CLOCK) updateClockMode(false);
-    if (currentMode == MODE_CHAR) updateCharMode();
-  }
-}
-}
-
-void loop() {
-  if (Serial.available()) {
-    String input = Serial.readStringUntil('\n');
-    input.trim();
-    if (input.length() > 0) handleCommand(input);
-  }
-
-  // Grab NTP time as soon as Wi-Fi connects
-  if (!wifiSynced && WiFi.status() == WL_CONNECTED) {
-    syncFromNTP();
-    if (wifiSynced) {
-      if (currentMode == MODE_CLOCK) updateClockMode(true);
-      if (currentMode == MODE_CHAR) updateCharMode();
-    }
-  }
-
-  if (millis() - lastAnimTick >= 33) {
-    lastAnimTick = millis();
-    if (currentMode == MODE_CLOCK) {
-      animClockBar();
-    }
-  }
-
-  if (millis() - lastSecondTick >= 1000) {
-    lastSecondTick += 1000;
-    seconds++;
-    if (seconds >= 60) {
-      seconds = 0;
-      minutes++;
-      if (minutes >= 60) {
-        minutes = 0;
-        hours = (hours + 1) % 24;
-        syncFromNTP(); // Auto re-sync every hour so clock never drifts
-      }
-    }
-    if (currentMode == MODE_CLOCK) updateClockMode(false);
-    if (currentMode == MODE_CHAR) updateCharMode();
-  }
-}
-
     }
     if (currentMode == MODE_CLOCK) updateClockMode(false);
     if (currentMode == MODE_CHAR) updateCharMode();
