@@ -3,11 +3,7 @@
 #include <Adafruit_ILI9341.h>
 #include <Fonts/FreeSansBold24pt7b.h>
 #include <Fonts/FreeSansBold9pt7b.h>
-
-#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
+#include <NimBLEDevice.h>
 
 #define SERVICE_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 #define CHAR_UUID_RX "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
@@ -32,8 +28,8 @@ enum AppMode { MODE_CLOCK, MODE_CHAR, MODE_SLEEP };
 AppMode currentMode = MODE_CLOCK;
 bool macConnected = false;
 
-int hours = 9;
-int minutes = 43;
+int hours = 10;
+int minutes = 20;
 int seconds = 0;
 
 unsigned long lastSecondTick = 0;
@@ -46,19 +42,19 @@ const int cardX = 20, cardY = 26, cardW = 280, cardH = 188, cardR = 16;
 void switchMode(AppMode newMode);
 void handleCommand(String cmd);
 
-class ServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer* pServer) {
+class ServerCallbacks : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
     macConnected = true;
     if (currentMode == MODE_SLEEP) switchMode(MODE_CLOCK);
   }
-  void onDisconnect(BLEServer* pServer) {
+  void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
     macConnected = false;
-    pServer->getAdvertising()->start();
+    NimBLEDevice::startAdvertising();
   }
 };
 
-class RxCallbacks : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic* pChar) {
+class RxCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* pChar, NimBLEConnInfo& connInfo) override {
     String rxValue = String(pChar->getValue().c_str());
     rxValue.trim();
     if (rxValue.length() > 0) handleCommand(rxValue);
@@ -225,16 +221,19 @@ void setup() {
   tft.begin();
   tft.setRotation(1);
 
-  BLEDevice::init("AnimeClock");
-  BLEServer* pServer = BLEDevice::createServer();
+  NimBLEDevice::init("AnimeClock");
+  NimBLEServer* pServer = NimBLEDevice::createServer();
   pServer->setCallbacks(new ServerCallbacks());
-  BLEService* pService = pServer->createService(SERVICE_UUID);
-  BLECharacteristic* pRxChar = pService->createCharacteristic(
-    CHAR_UUID_RX, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
+  NimBLEService* pService = pServer->createService(SERVICE_UUID);
+  NimBLECharacteristic* pRxChar = pService->createCharacteristic(
+    CHAR_UUID_RX, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
   );
   pRxChar->setCallbacks(new RxCallbacks());
   pService->start();
-  pServer->getAdvertising()->start();
+
+  NimBLEAdvertising* pAdvertising = NimBLEDevice::getAdvertising();
+  pAdvertising->addServiceUUID(SERVICE_UUID);
+  pAdvertising->start();
 
   lastSecondTick = millis();
   enterMode(currentMode);
