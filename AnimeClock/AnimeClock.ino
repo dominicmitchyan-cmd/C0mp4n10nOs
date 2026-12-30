@@ -38,10 +38,10 @@ AppMode currentMode = MODE_CLOCK;
 bool macConnected = false;
 bool wifiSynced = false;
 
-int hours = 11;
-int minutes = 22;
+int hours = 00;
+int minutes = 00;
 int seconds = 0;
-String currentDateStr = "WED 30 DEC";
+String currentDateStr = "MON 1 JAN";
 
 unsigned long lastSecondTick = 0;
 unsigned long lastAnimTick = 0;
