@@ -1,13 +1,27 @@
 #include <SPI.h>
+#include <WiFi.h>
+#include <time.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ILI9341.h>
 #include <Fonts/FreeSansBold24pt7b.h>
 #include <Fonts/FreeSansBold9pt7b.h>
 #include <NimBLEDevice.h>
 
+// ==========================================
+// 1. WIFI CREDENTIALS (2.4GHz)
+// ==========================================
+const char* WIFI_SSID = "StarHub_C170";
+const char* WIFI_PASS = "3JtF7tFD3f";
+
+// Singapore Timezone (UTC+8)
+const long GMT_OFFSET_SEC = 28800;
+const int DAYLIGHT_OFFSET_SEC = 0;
+
+// Bluetooth UART UUIDs
 #define SERVICE_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 #define CHAR_UUID_RX "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
 
+// 2.4" ILI9341 Screen Pins
 #define TFT_CS   10
 #define TFT_DC    9
 #define TFT_RST   8
@@ -17,6 +31,7 @@
 
 Adafruit_ILI9341 tft = Adafruit_ILI9341(TFT_CS, TFT_DC, TFT_RST);
 
+// Vibrant Neon Palette (RGB565)
 #define BG_COLOR       0x0823
 #define CARD_FILL      0x1888
 #define CARD_BORDER    0x07FF
@@ -26,21 +41,42 @@ Adafruit_ILI9341 tft = Adafruit_ILI9341(TFT_CS, TFT_DC, TFT_RST);
 
 enum AppMode { MODE_CLOCK, MODE_CHAR, MODE_SLEEP };
 AppMode currentMode = MODE_CLOCK;
-bool macConnected = false;
 
-int hours = 10;
-int minutes = 20;
+bool macConnected = false;
+bool wifiSynced = false;
+
+int hours = 11;
+int minutes = 7;
 int seconds = 0;
+String currentDateStr = "WED 30 DEC";
 
 unsigned long lastSecondTick = 0;
 unsigned long lastAnimTick = 0;
 int lastRenderedMinute = -1;
 int lastRenderedHour = -1;
+String lastRenderedDate = "";
 
 const int cardX = 20, cardY = 26, cardW = 280, cardH = 188, cardR = 16;
 
 void switchMode(AppMode newMode);
 void handleCommand(String cmd);
+
+// Pull exact Singapore time & date from NTP server
+void syncFromNTP() {
+  struct tm timeinfo;
+  if (getLocalTime(&timeinfo, 100)) {
+    hours = timeinfo.tm_hour;
+    minutes = timeinfo.tm_min;
+    seconds = timeinfo.tm_sec;
+    lastSecondTick = millis();
+    wifiSynced = true;
+
+    char dateBuf[16];
+    strftime(dateBuf, sizeof(dateBuf), "%a %d %b", &timeinfo);
+    currentDateStr = String(dateBuf);
+    currentDateStr.toUpperCase();
+  }
+}
 
 class ServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
@@ -64,6 +100,7 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
 void enterClockMode() {
   lastRenderedHour = -1;
   lastRenderedMinute = -1;
+  lastRenderedDate = "";
 
   tft.fillScreen(BG_COLOR);
   tft.fillRoundRect(cardX, cardY, cardW, cardH, cardR, CARD_FILL);
@@ -76,11 +113,6 @@ void enterClockMode() {
   tft.print("CLOCK MODE");
 
   tft.drawFastHLine(cardX + 16, cardY + 34, cardW - 32, 0x316C);
-
-  tft.setTextColor(MUTED_TEXT);
-  tft.setCursor(cardX + 86, cardY + 150);
-  tft.print("WED 30 DEC");
-
   tft.fillRoundRect(cardX + 24, cardY + 166, cardW - 48, 8, 4, BG_COLOR);
 }
 
@@ -112,6 +144,15 @@ void updateClockMode(bool forceDigits) {
     tft.setTextColor(BG_COLOR);
     tft.setCursor(pillX + 11, pillY + 21);
     tft.print(isPM ? "PM" : "AM");
+  }
+
+  if (forceDigits || currentDateStr != lastRenderedDate) {
+    lastRenderedDate = currentDateStr;
+    tft.fillRect(cardX + 60, cardY + 134, 160, 22, CARD_FILL);
+    tft.setFont(&FreeSansBold9pt7b);
+    tft.setTextColor(MUTED_TEXT);
+    tft.setCursor(cardX + 86, cardY + 150);
+    tft.print(currentDateStr);
   }
 
   uint16_t dotColor = (seconds % 2 == 0) ? CARD_BORDER : CARD_FILL;
@@ -221,6 +262,12 @@ void setup() {
   tft.begin();
   tft.setRotation(1);
 
+  // Connect to StarHub_C170 & sync Singapore NTP time (UTC+8)
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET_SEC, "sg.pool.ntp.org", "pool.ntp.org");
+
+  // Broadcast clean "AnimeClock" BLE name
   NimBLEDevice::init("AnimeClock");
   NimBLEServer* pServer = NimBLEDevice::createServer();
   pServer->setCallbacks(new ServerCallbacks());
@@ -232,7 +279,8 @@ void setup() {
   pService->start();
 
   NimBLEAdvertising* pAdvertising = NimBLEDevice::getAdvertising();
-  pAdvertising->addServiceUUID(SERVICE_UUID);
+  pAdvertising->setName("AnimeClock");
+  pAdvertising->enableScanResponse(true);
   pAdvertising->start();
 
   lastSecondTick = millis();
@@ -244,6 +292,15 @@ void loop() {
     String input = Serial.readStringUntil('\n');
     input.trim();
     if (input.length() > 0) handleCommand(input);
+  }
+
+  // Grab NTP time as soon as Wi-Fi connects
+  if (!wifiSynced && WiFi.status() == WL_CONNECTED) {
+    syncFromNTP();
+    if (wifiSynced) {
+      if (currentMode == MODE_CLOCK) updateClockMode(true);
+      if (currentMode == MODE_CHAR) updateCharMode();
+    }
   }
 
   if (millis() - lastAnimTick >= 33) {
@@ -262,7 +319,14 @@ void loop() {
       if (minutes >= 60) {
         minutes = 0;
         hours = (hours + 1) % 24;
+        syncFromNTP(); // Auto re-sync every hour so clock never drifts
       }
+    }
+    if (currentMode == MODE_CLOCK) updateClockMode(false);
+    if (currentMode == MODE_CHAR) updateCharMode();
+  }
+}
+
     }
     if (currentMode == MODE_CLOCK) updateClockMode(false);
     if (currentMode == MODE_CHAR) updateCharMode();
