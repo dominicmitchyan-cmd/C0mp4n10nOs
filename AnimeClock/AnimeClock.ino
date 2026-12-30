@@ -7,21 +7,15 @@
 #include <Fonts/FreeSansBold9pt7b.h>
 #include <NimBLEDevice.h>
 
-// ==========================================
-// 1. WIFI CREDENTIALS (2.4GHz)
-// ==========================================
 const char* WIFI_SSID = "StarHub_C170";
 const char* WIFI_PASS = "3JtF7tFD3f";
 
-// Singapore Timezone (UTC+8)
 const long GMT_OFFSET_SEC = 28800;
 const int DAYLIGHT_OFFSET_SEC = 0;
 
-// Bluetooth UART UUIDs
 #define SERVICE_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 #define CHAR_UUID_RX "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
 
-// 2.4" ILI9341 Screen Pins
 #define TFT_CS   10
 #define TFT_DC    9
 #define TFT_RST   8
@@ -31,7 +25,6 @@ const int DAYLIGHT_OFFSET_SEC = 0;
 
 Adafruit_ILI9341 tft = Adafruit_ILI9341(TFT_CS, TFT_DC, TFT_RST);
 
-// Vibrant Neon Palette (RGB565)
 #define BG_COLOR       0x0823
 #define CARD_FILL      0x1888
 #define CARD_BORDER    0x07FF
@@ -46,7 +39,7 @@ bool macConnected = false;
 bool wifiSynced = false;
 
 int hours = 11;
-int minutes = 7;
+int minutes = 12;
 int seconds = 0;
 String currentDateStr = "WED 30 DEC";
 
@@ -61,7 +54,6 @@ const int cardX = 20, cardY = 26, cardW = 280, cardH = 188, cardR = 16;
 void switchMode(AppMode newMode);
 void handleCommand(String cmd);
 
-// Pull exact Singapore time & date from NTP server
 void syncFromNTP() {
   struct tm timeinfo;
   if (getLocalTime(&timeinfo, 100)) {
@@ -262,12 +254,10 @@ void setup() {
   tft.begin();
   tft.setRotation(1);
 
-  // Connect to StarHub_C170 & sync Singapore NTP time (UTC+8)
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET_SEC, "sg.pool.ntp.org", "pool.ntp.org");
 
-  // Broadcast clean "AnimeClock" BLE name
   NimBLEDevice::init("AnimeClock");
   NimBLEServer* pServer = NimBLEDevice::createServer();
   pServer->setCallbacks(new ServerCallbacks());
@@ -285,6 +275,46 @@ void setup() {
 
   lastSecondTick = millis();
   enterMode(currentMode);
+}
+
+void loop() {
+  if (Serial.available()) {
+    String input = Serial.readStringUntil('\n');
+    input.trim();
+    if (input.length() > 0) handleCommand(input);
+  }
+
+  if (!wifiSynced && WiFi.status() == WL_CONNECTED) {
+    syncFromNTP();
+    if (wifiSynced) {
+      if (currentMode == MODE_CLOCK) updateClockMode(true);
+      if (currentMode == MODE_CHAR) updateCharMode();
+    }
+  }
+
+  if (millis() - lastAnimTick >= 33) {
+    lastAnimTick = millis();
+    if (currentMode == MODE_CLOCK) {
+      animClockBar();
+    }
+  }
+
+  if (millis() - lastSecondTick >= 1000) {
+    lastSecondTick += 1000;
+    seconds++;
+    if (seconds >= 60) {
+      seconds = 0;
+      minutes++;
+      if (minutes >= 60) {
+        minutes = 0;
+        hours = (hours + 1) % 24;
+        syncFromNTP();
+      }
+    }
+    if (currentMode == MODE_CLOCK) updateClockMode(false);
+    if (currentMode == MODE_CHAR) updateCharMode();
+  }
+}
 }
 
 void loop() {
