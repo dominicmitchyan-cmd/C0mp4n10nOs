@@ -86,8 +86,8 @@ void renderRoomSlice(GFX& g, int ox, int oy) {
   if (theme.isNight) {
     g.fillCircle(36 - ox, 34 - oy, 5, 0xFFE0);
     g.fillCircle(39 - ox, 32 - oy, 4, theme.sky);
-    g.fillPixel(68 - ox, 32 - oy, 0xFFFF);
-    g.fillPixel(74 - ox, 62 - oy, 0xFFFF);
+    g.drawPixel(68 - ox, 32 - oy, 0xFFFF);
+    g.drawPixel(74 - ox, 62 - oy, 0xFFFF);
   } else {
     g.fillCircle(68 - ox, 34 - oy, 6, 0xFFE0);
     g.fillCircle(34 - ox, 38 - oy, 4, 0xFFFF);
