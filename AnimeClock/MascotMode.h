@@ -1,229 +1,265 @@
 #pragma once
 #include <math.h>
+#include <Adafruit_GFX.h>
 #include <Adafruit_ILI9341.h>
+#include <XPT2046_Touchscreen.h>
 
 extern Adafruit_ILI9341 tft;
+extern XPT2046_Touchscreen ts;
+extern int hours;
 
-// Cozy Cartoon Room Palette (RGB565)
-#define WALL_COLOR     0x2148  // Deep Warm Indigo Wall
-#define WALL_TRIM      0x31AA  // Baseboard / Molding
-#define FLOOR_WOOD     0x61C3  // Warm Brown Wood Floor
-#define FLOOR_LINE     0x4101  // Plank Lines
-#define WINDOW_SKY     0x0843  // Night Sky
-#define WINDOW_FRAME   0xD5B1  // Cream Window Frame
-#define BED_WOOD       0x8263  // Wooden Headboard & Frame
-#define BED_MATTRESS   0xEF7D  // Soft White Mattress
-#define BED_BLANKET    0x3B7D  // Cozy Blue Blanket
-#define BED_PILLOW     0xFFFF  // Fluffy White Pillow
-#define TABLE_WOOD     0x9304  // Warm Side Table
-#define LAMP_GLOW      0xFFE0  // Warm Yellow Lamp Shade
-#define OUTLINE_DARK   0x0000  // Bold Cartoon Outline
+// Off-screen buffer (140x130) stops all arm phasing/flicker
+GFXcanvas16 mascotCanvas(140, 130);
+const int CANV_X = 115;
+const int CANV_Y = 38;
 
-// Pitch-Black Spiky Ball Mascot Palette
-#define MASCOT_BLACK   0x0000  // Pure Pitch Black Body
-#define MASCOT_RIM     0x3186  // Subtle Charcoal Rim Highlight
-#define MASCOT_EYE     0xFFFF  // Big Cartoon White Eyes
-#define MASCOT_PUPIL   0x0000  // Black Pupils
-#define MASCOT_GLINT   0x07FF  // Cyan Cartoon Eye Sparkle
-#define MASCOT_LIMB    0x0000  // Black Cartoon Arms & Legs
-
-int prevHandX = -1, prevHandY = -1;
-int prevElbowX = -1, prevElbowY = -1;
+unsigned long waveUntil = 0;
 bool prevBlinking = false;
+int lastThemePeriod = -1;
 
-void drawThickLine(int x0, int y0, int x1, int y1, int r, uint16_t color) {
-  int steps = max(abs(x1 - x0), abs(y1 - y0));
-  if (steps == 0) {
-    tft.fillCircle(x0, y0, r, color);
-    return;
+struct RoomTheme {
+  uint16_t wallTop, wallBot, trim;
+  uint16_t floorLight, floorDark;
+  uint16_t sky, sunBeam;
+  bool lampOn, isNight;
+};
+
+RoomTheme theme;
+
+int getTimePeriod(int h) {
+  if (h >= 6 && h < 12) return 0;   // Morning
+  if (h >= 12 && h < 18) return 1;  // Afternoon
+  if (h >= 18 && h < 20) return 2;  // Sunset
+  return 3;                         // Night
+}
+
+void updateRoomTheme() {
+  lastThemePeriod = getTimePeriod(hours);
+  if (lastThemePeriod == 0) {
+    theme = { 0xDF1B, 0xCE59, 0xAD55, 0xB46A, 0x9387, 0x667F, 0xF79B, false, false };
+  } else if (lastThemePeriod == 1) {
+    theme = { 0xD6BA, 0xC618, 0x9CD3, 0xA3E9, 0x8306, 0x4D9F, 0xEF38, false, false };
+  } else if (lastThemePeriod == 2) {
+    theme = { 0x9373, 0x7A8F, 0x59AA, 0x7286, 0x51C4, 0xFA68, 0x9B72, true, false };
+  } else {
+    theme = { 0x2148, 0x18E6, 0x1084, 0x51A3, 0x38E2, 0x0843, 0x298A, true, true };
   }
-  for (int i = 0; i <= steps; i += 2) {
+}
+
+template <typename GFX>
+void drawThickSeg(GFX& g, int x0, int y0, int x1, int y1, int r, uint16_t col) {
+  int steps = max(abs(x1 - x0), abs(y1 - y0));
+  if (steps == 0) { g.fillCircle(x0, y0, r, col); return; }
+  for (int i = 0; i <= steps; i++) {
     int x = x0 + (x1 - x0) * i / steps;
     int y = y0 + (y1 - y0) * i / steps;
-    tft.fillCircle(x, y, r, color);
+    g.fillCircle(x, y, r, col);
   }
 }
 
-void drawRoomBackground() {
-  // 1. Wall & Wood Floor
-  tft.fillRect(0, 0, 320, 178, WALL_COLOR);
-  tft.fillRect(0, 174, 320, 6, WALL_TRIM);
-  tft.fillRect(0, 180, 320, 60, FLOOR_WOOD);
-  tft.drawFastHLine(0, 180, 320, OUTLINE_DARK);
-  tft.drawFastHLine(0, 200, 320, FLOOR_LINE);
-  tft.drawFastHLine(0, 222, 320, FLOOR_LINE);
+template <typename GFX>
+void renderRoomSlice(GFX& g, int ox, int oy) {
+  // 1. Two-tone shaded wall & perspective wood floor
+  g.fillRect(0 - ox, 0 - oy, 320, 110, theme.wallTop);
+  g.fillRect(0 - ox, 110 - oy, 320, 62, theme.wallBot);
+  g.fillRect(0 - ox, 172 - oy, 320, 6, theme.trim);
+  g.drawFastHLine(0 - ox, 172 - oy, 320, 0x0000);
 
-  // 2. Cartoon Window (Top-Left)
-  tft.fillRoundRect(22, 20, 74, 68, 6, WINDOW_FRAME);
-  tft.drawRoundRect(22, 20, 74, 68, 6, OUTLINE_DARK);
-  tft.fillRect(28, 26, 29, 26, WINDOW_SKY);
-  tft.fillRect(61, 26, 29, 26, WINDOW_SKY);
-  tft.fillRect(28, 56, 29, 26, WINDOW_SKY);
-  tft.fillRect(61, 56, 29, 26, WINDOW_SKY);
-  // Crescent Moon & Stars
-  tft.fillCircle(42, 38, 6, LAMP_GLOW);
-  tft.fillCircle(45, 36, 5, WINDOW_SKY);
-  tft.fillCircle(74, 36, 1, 0xFFFF);
-  tft.fillCircle(78, 66, 1, 0xFFFF);
-
-  // 3. Side Table + Desk Lamp + Mug (Left Side)
-  // Lamp
-  tft.fillRect(46, 128, 16, 4, 0xBDF7);
-  tft.fillRect(52, 110, 4, 18, 0xBDF7);
-  tft.fillTriangle(38, 110, 70, 110, 62, 92, LAMP_GLOW);
-  tft.fillTriangle(38, 110, 46, 92, 62, 92, LAMP_GLOW);
-  tft.drawTriangle(38, 110, 70, 110, 62, 92, OUTLINE_DARK);
-  // Mug
-  tft.fillRoundRect(74, 120, 12, 12, 2, 0xF8B2);
-  tft.drawRoundRect(74, 120, 12, 12, 2, OUTLINE_DARK);
-  // Table Top & Legs
-  tft.fillRoundRect(24, 132, 72, 10, 3, TABLE_WOOD);
-  tft.drawRoundRect(24, 132, 72, 10, 3, OUTLINE_DARK);
-  tft.fillRect(32, 142, 8, 48, TABLE_WOOD);
-  tft.drawRect(32, 142, 8, 48, OUTLINE_DARK);
-  tft.fillRect(80, 142, 8, 48, TABLE_WOOD);
-  tft.drawRect(80, 142, 8, 48, OUTLINE_DARK);
-
-  // 4. Cozy Bed (Right Side where Mascot sits)
-  // Wooden Headboard & Footboard
-  tft.fillRoundRect(268, 96, 16, 106, 4, BED_WOOD);
-  tft.drawRoundRect(268, 96, 16, 106, 4, OUTLINE_DARK);
-  tft.fillRoundRect(116, 146, 14, 56, 4, BED_WOOD);
-  tft.drawRoundRect(116, 146, 14, 56, 4, OUTLINE_DARK);
-
-  // Soft White Mattress
-  tft.fillRoundRect(126, 152, 146, 26, 6, BED_MATTRESS);
-  tft.drawRoundRect(126, 152, 146, 26, 6, OUTLINE_DARK);
-
-  // Fluffy Pillow against Headboard
-  tft.fillRoundRect(232, 132, 36, 22, 8, BED_PILLOW);
-  tft.drawRoundRect(232, 132, 36, 22, 8, OUTLINE_DARK);
-
-  // Cozy Blue Blanket & Wooden Bed Base
-  tft.fillRoundRect(126, 162, 116, 18, 5, BED_BLANKET);
-  tft.drawRoundRect(126, 162, 116, 18, 5, OUTLINE_DARK);
-  tft.fillRect(126, 176, 146, 14, BED_WOOD);
-  tft.drawRect(126, 176, 146, 14, OUTLINE_DARK);
-}
-
-void drawSpikyBlackBody(int cx, int cy, int r) {
-  // 12 Sharp Cartoon Spikes around the ball
-  for (int i = 0; i < 12; i++) {
-    float angle = i * (3.14159f * 2.0f / 12.0f);
-    float aLeft  = angle - 0.24f;
-    float aRight = angle + 0.24f;
-
-    int tipX = cx + (int)(cos(angle) * (r + 12));
-    int tipY = cy + (int)(sin(angle) * (r + 12));
-    int x1   = cx + (int)(cos(aLeft) * (r - 3));
-    int y1   = cy + (int)(sin(aLeft) * (r - 3));
-    int x2   = cx + (int)(cos(aRight) * (r - 3));
-    int y2   = cy + (int)(sin(aRight) * (r - 3));
-
-    tft.fillTriangle(tipX, tipY, x1, y1, x2, y2, MASCOT_BLACK);
-    // Subtle rim highlight on upper spikes so silhouette pops against wall
-    if (sin(angle) < 0.2f) {
-      tft.drawLine(tipX, tipY, x1, y1, MASCOT_RIM);
-    }
+  g.fillRect(0 - ox, 178 - oy, 320, 62, theme.floorLight);
+  for (int y = 188; y < 240; y += 14) {
+    g.drawFastHLine(0 - ox, y - oy, 320, theme.floorDark);
   }
+  g.drawLine(70 - ox, 178 - oy, 40 - ox, 240 - oy, theme.floorDark);
+  g.drawLine(160 - ox, 178 - oy, 160 - ox, 240 - oy, theme.floorDark);
+  g.drawLine(250 - ox, 178 - oy, 280 - ox, 240 - oy, theme.floorDark);
 
-  // Main Pitch-Black Ball Core
-  tft.fillCircle(cx, cy, r, MASCOT_BLACK);
-  tft.drawCircle(cx, cy, r, MASCOT_RIM);
-}
+  g.fillTriangle(24 - ox, 178 - oy, 96 - ox, 178 - oy, 128 - ox, 224 - oy, theme.sunBeam);
+  g.fillTriangle(24 - ox, 178 - oy, 48 - ox, 224 - oy, 128 - ox, 224 - oy, theme.sunBeam);
 
-void drawSpikyFace(int cx, int cy, bool blinking) {
-  // Clear eye area inside black body
-  tft.fillRect(cx - 22, cy - 14, 44, 18, MASCOT_BLACK);
-
-  if (blinking) {
-    // Happy curved cartoon blink (^ ^)
-    tft.fillRoundRect(cx - 18, cy - 5, 12, 3, 1, MASCOT_EYE);
-    tft.fillRoundRect(cx + 6,  cy - 5, 12, 3, 1, MASCOT_EYE);
+  // 2. 3D-Recessed Kid's Window (Left)
+  g.fillRoundRect(16 - ox, 16 - oy, 76, 68, 5, 0x8C51);
+  g.fillRoundRect(18 - ox, 18 - oy, 72, 64, 4, 0xFFFF);
+  g.fillRect(23 - ox, 23 - oy, 29, 25, theme.sky);
+  g.fillRect(56 - ox, 23 - oy, 29, 25, theme.sky);
+  g.fillRect(23 - ox, 52 - oy, 29, 25, theme.sky);
+  g.fillRect(56 - ox, 52 - oy, 29, 25, theme.sky);
+  if (theme.isNight) {
+    g.fillCircle(36 - ox, 34 - oy, 5, 0xFFE0);
+    g.fillCircle(39 - ox, 32 - oy, 4, theme.sky);
+    g.fillPixel(68 - ox, 32 - oy, 0xFFFF);
+    g.fillPixel(74 - ox, 62 - oy, 0xFFFF);
   } else {
-    // Big Expressive Cartoon White Eyes + Pupils + Cyan Glint
-    tft.fillCircle(cx - 11, cy - 5, 7, MASCOT_EYE);
-    tft.fillCircle(cx + 11, cy - 5, 7, MASCOT_EYE);
-    tft.fillCircle(cx - 12, cy - 5, 3, MASCOT_PUPIL);
-    tft.fillCircle(cx + 10, cy - 5, 3, MASCOT_PUPIL);
-    tft.fillCircle(cx - 14, cy - 7, 2, MASCOT_GLINT);
-    tft.fillCircle(cx + 8,  cy - 7, 2, MASCOT_GLINT);
+    g.fillCircle(68 - ox, 34 - oy, 6, 0xFFE0);
+    g.fillCircle(34 - ox, 38 - oy, 4, 0xFFFF);
+    g.fillCircle(39 - ox, 38 - oy, 5, 0xFFFF);
+  }
+  g.fillRect(13 - ox, 82 - oy, 82, 5, 0xFFFF);
+  g.fillRect(13 - ox, 87 - oy, 82, 3, 0x9CD3);
+
+  // 3. Kid's Wall Shelf & Toys/Books
+  g.fillRect(108 - ox, 56 - oy, 64, 5, 0x9304);
+  g.fillRect(108 - ox, 61 - oy, 64, 3, 0x51A2);
+  g.fillRect(114 - ox, 40 - oy, 6, 16, 0xF8B2);
+  g.fillRect(121 - ox, 42 - oy, 6, 14, 0x07FF);
+  g.fillRect(128 - ox, 39 - oy, 7, 17, 0xFFE0);
+  g.fillCircle(154 - ox, 48 - oy, 7, 0x07E0);
+  g.drawCircle(154 - ox, 48 - oy, 7, 0x0000);
+
+  // 4. 3D Study Desk & Chair (Left Side)
+  g.fillRoundRect(52 - ox, 114 - oy, 28, 22, 4, 0x3B7D);
+  g.fillRoundRect(54 - ox, 116 - oy, 24, 18, 3, 0x549F);
+  g.fillRect(63 - ox, 136 - oy, 6, 36, 0x4208);
+  g.fillRect(50 - ox, 172 - oy, 32, 4, 0x4208);
+
+  // Desk Lamp
+  g.fillRect(22 - ox, 124 - oy, 14, 3, 0x7BEF);
+  g.drawLine(28 - ox, 124 - oy, 24 - ox, 108 - oy, 0x7BEF);
+  g.drawLine(24 - ox, 108 - oy, 34 - ox, 100 - oy, 0x7BEF);
+  uint16_t shadeCol = theme.lampOn ? 0xFFE0 : 0xD69A;
+  g.fillTriangle(28 - ox, 104 - oy, 44 - ox, 104 - oy, 36 - ox, 94 - oy, shadeCol);
+  if (theme.lampOn) {
+    g.fillTriangle(28 - ox, 104 - oy, 44 - ox, 104 - oy, 50 - ox, 127 - oy, 0x5288);
   }
 
-  // Cute Little White Cartoon Grin
-  tft.drawFastHLine(cx - 5, cy + 7, 10, MASCOT_EYE);
-  tft.drawPixel(cx - 6, cy + 6, MASCOT_EYE);
-  tft.drawPixel(cx + 5, cy + 6, MASCOT_EYE);
+  // Books & Pencil Cup on Desk
+  g.fillRect(74 - ox, 121 - oy, 24, 6, 0x3B7D);
+  g.fillRect(76 - ox, 115 - oy, 22, 6, 0xF8B2);
+  g.fillRect(54 - ox, 116 - oy, 8, 11, 0x07FF);
+  g.drawLine(56 - ox, 116 - oy, 54 - ox, 110 - oy, 0xFFE0);
+  g.drawLine(60 - ox, 116 - oy, 62 - ox, 111 - oy, 0xF800);
+
+  // 3D Desk Top, Drawer Apron & Legs
+  g.fillTriangle(18 - ox, 124 - oy, 106 - ox, 124 - oy, 98 - ox, 131 - oy, 0xB46A);
+  g.fillTriangle(18 - ox, 124 - oy, 98 - ox, 131 - oy, 10 - ox, 131 - oy, 0xB46A);
+  g.fillRect(10 - ox, 131 - oy, 88, 10, 0x8263);
+  g.drawRect(10 - ox, 131 - oy, 88, 10, 0x4101);
+  g.fillRect(56 - ox, 135 - oy, 12, 2, 0xFFE0);
+  g.fillRect(14 - ox, 141 - oy, 7, 52, 0x8263);
+  g.fillRect(87 - ox, 141 - oy, 7, 52, 0x8263);
+  g.fillRect(24 - ox, 141 - oy, 5, 44, 0x51A2);
+  g.fillRect(96 - ox, 141 - oy, 5, 44, 0x51A2);
+
+  // 5. 3D Kid's Bed (Right Side)
+  g.fillRoundRect(126 - ox, 186 - oy, 176, 10, 4, theme.floorDark);
+  g.fillRoundRect(278 - ox, 92 - oy, 18, 100, 4, 0x6182);
+  g.fillRoundRect(274 - ox, 94 - oy, 16, 98, 4, 0x9304);
+  g.fillRoundRect(122 - ox, 142 - oy, 14, 50, 4, 0x9304);
+
+  g.fillRoundRect(132 - ox, 146 - oy, 144, 24, 6, 0xEF7D);
+  g.fillRoundRect(236 - ox, 128 - oy, 36, 20, 8, 0xCE79);
+  g.fillRoundRect(234 - ox, 126 - oy, 36, 20, 8, 0xFFFF);
+
+  g.fillRoundRect(130 - ox, 154 - oy, 114, 22, 5, 0x2A99);
+  g.fillRect(130 - ox, 162 - oy, 114, 4, 0x07FF);
+  g.fillRoundRect(234 - ox, 152 - oy, 14, 24, 4, 0x867F);
+
+  g.fillRect(130 - ox, 174 - oy, 146, 12, 0x8263);
+  g.drawRect(130 - ox, 174 - oy, 146, 12, 0x4101);
+}
+
+void renderMascotOnCanvas(bool blinking, float waveAngle, bool isWaving) {
+  renderRoomSlice(mascotCanvas, CANV_X, CANV_Y);
+
+  int cx = 202 - CANV_X;
+  int cy = 116 - CANV_Y;
+  int r  = 29;
+
+  // Bed shadow & dangling legs
+  mascotCanvas.fillRoundRect(cx - 24, cy + r + 14, 48, 6, 3, 0x9CD3);
+  drawThickSeg(mascotCanvas, cx - 10, cy + r - 3, cx - 14, cy + r + 16, 3, 0x0000);
+  mascotCanvas.fillRoundRect(cx - 23, cy + r + 13, 13, 7, 3, 0x0000);
+  mascotCanvas.drawFastHLine(cx - 21, cy + r + 14, 9, 0x528A);
+
+  drawThickSeg(mascotCanvas, cx + 9, cy + r - 3, cx + 7, cy + r + 16, 3, 0x0000);
+  mascotCanvas.fillRoundRect(cx - 2, cy + r + 13, 13, 7, 3, 0x0000);
+  mascotCanvas.drawFastHLine(cx, cy + r + 14, 9, 0x528A);
+
+  // Right resting arm
+  drawThickSeg(mascotCanvas, cx + r - 3, cy + 4, cx + r + 13, cy + 17, 3, 0x0000);
+  mascotCanvas.fillCircle(cx + r + 14, cy + 18, 5, 0x0000);
+
+  // Left arm (rests calmly unless touched!)
+  int shoulderX = cx - r + 3, shoulderY = cy + 2;
+  if (isWaving) {
+    int elbowX = shoulderX - 14, elbowY = shoulderY - 12;
+    int handX  = elbowX - 4 + (int)(waveAngle * 13.0f);
+    int handY  = elbowY - 18 + (int)(fabs(waveAngle) * 4.0f);
+    drawThickSeg(mascotCanvas, shoulderX, shoulderY, elbowX, elbowY, 3, 0x0000);
+    drawThickSeg(mascotCanvas, elbowX, elbowY, handX, handY, 3, 0x0000);
+    mascotCanvas.fillCircle(handX, handY, 6, 0x0000);
+    mascotCanvas.drawCircle(handX, handY, 6, 0x4208);
+  } else {
+    drawThickSeg(mascotCanvas, shoulderX, shoulderY, shoulderX - 13, shoulderY + 15, 3, 0x0000);
+    mascotCanvas.fillCircle(shoulderX - 13, shoulderY + 15, 5, 0x0000);
+  }
+
+  // Spiky-surface pitch-black ball (28 short tight surface spikes)
+  for (int i = 0; i < 28; i++) {
+    float a = i * (3.14159f * 2.0f / 28);
+    int spikeH = (i % 2 == 0) ? 6 : 4;
+    int tipX = cx + (int)(cos(a) * (r + spikeH));
+    int tipY = cy + (int)(sin(a) * (r + spikeH));
+    int x1   = cx + (int)(cos(a - 0.14f) * (r - 2));
+    int y1   = cy + (int)(sin(a - 0.14f) * (r - 2));
+    int x2   = cx + (int)(cos(a + 0.14f) * (r - 2));
+    int y2   = cy + (int)(sin(a + 0.14f) * (r - 2));
+    mascotCanvas.fillTriangle(tipX, tipY, x1, y1, x2, y2, 0x0000);
+    if (sin(a) < -0.2f) mascotCanvas.drawPixel(tipX, tipY, 0x528A);
+  }
+
+  mascotCanvas.fillCircle(cx, cy, r, 0x0000);
+  mascotCanvas.drawCircle(cx, cy, r - 1, 0x2945);
+
+  // Cartoon eyes & expression
+  if (blinking) {
+    mascotCanvas.fillRoundRect(cx - 17, cy - 5, 11, 3, 1, 0xFFFF);
+    mascotCanvas.fillRoundRect(cx + 6,  cy - 5, 11, 3, 1, 0xFFFF);
+  } else {
+    mascotCanvas.fillCircle(cx - 11, cy - 5, 6, 0xFFFF);
+    mascotCanvas.fillCircle(cx + 11, cy - 5, 6, 0xFFFF);
+    mascotCanvas.fillCircle(cx - 12, cy - 5, 3, 0x0000);
+    mascotCanvas.fillCircle(cx + 10, cy - 5, 3, 0x0000);
+    mascotCanvas.fillCircle(cx - 13, cy - 7, 2, 0x07FF);
+    mascotCanvas.fillCircle(cx + 9,  cy - 7, 2, 0x07FF);
+  }
+
+  if (isWaving) {
+    mascotCanvas.fillCircle(cx, cy + 6, 5, 0xF8B2);
+    mascotCanvas.fillRect(cx - 6, cy + 1, 12, 5, 0x0000);
+  } else {
+    mascotCanvas.drawFastHLine(cx - 5, cy + 6, 10, 0xFFFF);
+    mascotCanvas.drawPixel(cx - 6, cy + 5, 0xFFFF);
+    mascotCanvas.drawPixel(cx + 5, cy + 5, 0xFFFF);
+  }
+
+  tft.drawRGBBitmap(CANV_X, CANV_Y, mascotCanvas.getBuffer(), 140, 130);
 }
 
 void enterCharMode() {
-  prevHandX = -1;
-  prevBlinking = false;
-
-  // Draw the cozy cartoon bedroom first
-  drawRoomBackground();
-
-  // Mascot sits right on top of the bed mattress (cx = 198, cy = 122)
-  int cx = 198, cy = 122, r = 30;
-
-  // Little Black Cartoon Legs dangling off the front edge of the bed
-  drawThickLine(cx - 12, cy + r - 4, cx - 16, cy + r + 18, 3, MASCOT_LIMB);
-  tft.fillRoundRect(cx - 25, cy + r + 15, 13, 7, 3, MASCOT_LIMB);
-  tft.drawRoundRect(cx - 25, cy + r + 15, 13, 7, 3, MASCOT_RIM);
-
-  drawThickLine(cx + 8, cy + r - 4, cx + 6, cy + r + 18, 3, MASCOT_LIMB);
-  tft.fillRoundRect(cx - 3, cy + r + 15, 13, 7, 3, MASCOT_LIMB);
-  tft.drawRoundRect(cx - 3, cy + r + 15, 13, 7, 3, MASCOT_RIM);
-
-  // Right Resting Arm sitting on the bed
-  drawThickLine(cx + r - 2, cy + 4, cx + r + 14, cy + 18, 3, MASCOT_LIMB);
-  tft.fillCircle(cx + r + 15, cy + 19, 5, MASCOT_LIMB);
-
-  // Draw Pitch-Black Spiky Body & Cartoon Face
-  drawSpikyBlackBody(cx, cy, r);
-  drawSpikyFace(cx, cy, false);
+  waveUntil = 0;
+  updateRoomTheme();
+  renderRoomSlice(tft, 0, 0);
+  renderMascotOnCanvas(false, 0.0f, false);
 }
 
 void animCharMode() {
-  int cx = 198, cy = 122, r = 30;
-  unsigned long t = millis();
-
-  // Blink every ~3 seconds
-  bool blinking = ((t % 3000) < 160);
-  if (blinking != prevBlinking) {
-    prevBlinking = blinking;
-    drawSpikyFace(cx, cy, blinking);
+  // Trigger wave whenever you touch the screen!
+  if (ts.touched()) {
+    waveUntil = millis() + 2600;
   }
 
-  // Waving Left Arm (waving out toward the room/viewer!)
-  int shoulderX = cx - r + 2;
-  int shoulderY = cy - 2;
-  float wave = sin(t / 170.0f);
+  if (getTimePeriod(hours) != lastThemePeriod) {
+    updateRoomTheme();
+    renderRoomSlice(tft, 0, 0);
+  }
 
-  int elbowX = shoulderX - 15;
-  int elbowY = shoulderY - 12;
-  int handX  = elbowX - 6 + (int)(wave * 14.0f);
-  int handY  = elbowY - 20 + (int)(fabs(wave) * 4.0f);
+  unsigned long t = millis();
+  bool isWaving = (t < waveUntil);
+  bool blinking = ((t % 3200) < 160);
+  float waveAngle = isWaving ? sin(t / 150.0f) : 0.0f;
 
-  if (handX != prevHandX || handY != prevHandY) {
-    if (prevHandX != -1) {
-      // Restore the wall pixels behind the old waving arm position
-      drawThickLine(shoulderX, shoulderY, prevElbowX, prevElbowY, 4, WALL_COLOR);
-      drawThickLine(prevElbowX, prevElbowY, prevHandX, prevHandY, 4, WALL_COLOR);
-      tft.fillCircle(prevHandX, prevHandY, 7, WALL_COLOR);
-
-      // Redraw body spikes & face cleanly
-      drawSpikyBlackBody(cx, cy, r);
-      drawSpikyFace(cx, cy, blinking);
-    }
-
-    // Draw new waving black arm & round cartoon hand
-    drawThickLine(shoulderX, shoulderY, elbowX, elbowY, 3, MASCOT_LIMB);
-    drawThickLine(elbowX, elbowY, handX, handY, 3, MASCOT_LIMB);
-    tft.fillCircle(handX, handY, 6, MASCOT_LIMB);
-    tft.drawCircle(handX, handY, 6, MASCOT_RIM);
-
-    prevElbowX = elbowX; prevElbowY = elbowY;
-    prevHandX  = handX;  prevHandY  = handY;
+  if (isWaving || blinking != prevBlinking) {
+    prevBlinking = blinking;
+    renderMascotOnCanvas(blinking, waveAngle, isWaving);
   }
 }
