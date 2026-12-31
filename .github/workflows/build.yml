@@ -15,7 +15,7 @@ jobs:
           arduino-cli lib install "Adafruit GFX Library" "Adafruit ILI9341" "NimBLE-Arduino"
       - name: Compile Merged Binary
         run: |
-          arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build AnimeClock
+             arduino-cli compile --fqbn esp32:esp32:esp32s3 --board-options PartitionScheme=huge_app --output-dir build AnimeClock
       - name: Upload Firmware Artifact
         uses: actions/upload-artifact@v4
         with:
