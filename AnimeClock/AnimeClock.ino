@@ -1,130 +1,146 @@
-#pragma once
+#include <SPI.h>
+#include <WiFi.h>
+#include <time.h>
 #include <Adafruit_GFX.h>
+#include <Adafruit_ILI9341.h>
+#include <XPT2046_Touchscreen.h>
+#include <NimBLEDevice.h>
 
-extern int hours;
+const char* WIFI_SSID = "StarHub_C170";
+const char* WIFI_PASS = "3JtF7tFD3f";
+const long GMT_OFFSET_SEC = 28800;
 
-struct RoomTheme {
-  uint16_t leftWall, backWall, trim;
-  uint16_t floorLight, floorDark;
-  uint16_t sky;
-  bool lampOn, isNight;
+#define SERVICE_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+#define CHAR_UUID_RX "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
+
+#define TFT_CS 10
+#define TFT_DC  9
+#define TFT_RST 8
+#define TFT_MOSI 11
+#define TFT_CLK  12
+#define TFT_LED  13
+
+#define T_CLK  4
+#define T_CS   5
+#define T_DIN  6
+#define T_DO   7
+#define MODE_BTN_PIN 0
+
+SPIClass touchSPI(HSPI);
+XPT2046_Touchscreen ts(T_CS);
+Adafruit_ILI9341 tft = Adafruit_ILI9341(TFT_CS, TFT_DC, TFT_RST);
+
+enum AppMode { MODE_CLOCK, MODE_CHAR, MODE_SLEEP };
+AppMode currentMode = MODE_CLOCK;
+
+bool wifiSynced = false;
+int hours = 10, minutes = 16, seconds = 0;
+String currentDateStr = "FRI 01 JAN";
+unsigned long lastSecondTick = 0, lastAnimTick = 0, lastBtnPress = 0, lastSwipeTime = 0;
+bool isTouching = false;
+int touchStartX = 0, touchLastX = 0;
+
+#include "ClockMode.h"
+#include "MascotMode.h"
+
+void switchMode(AppMode newMode) {
+  if (newMode == currentMode) return;
+  if (currentMode == MODE_SLEEP) digitalWrite(TFT_LED, HIGH);
+  currentMode = newMode;
+  if (currentMode == MODE_CLOCK) { enterClockMode(); updateClockMode(true); }
+  else if (currentMode == MODE_CHAR) { enterCharMode(); }
+  else { digitalWrite(TFT_LED, LOW); tft.fillScreen(0x0000); }
+}
+
+void syncFromNTP() {
+  struct tm timeinfo;
+  if (getLocalTime(&timeinfo, 100)) {
+    hours = timeinfo.tm_hour; minutes = timeinfo.tm_min; seconds = timeinfo.tm_sec;
+    lastSecondTick = millis(); wifiSynced = true;
+    char dateBuf[16];
+    strftime(dateBuf, sizeof(dateBuf), "%a %d %b", &timeinfo);
+    currentDateStr = String(dateBuf); currentDateStr.toUpperCase();
+  }
+}
+
+void handleCommand(String cmd) {
+  if (cmd == "MODE:CLOCK" || cmd == "SWIPE:LEFT") switchMode(MODE_CLOCK);
+  else if (cmd == "MODE:CHAR" || cmd == "SWIPE:RIGHT") switchMode(MODE_CHAR);
+  else if (cmd == "MODE:SLEEP") switchMode(MODE_SLEEP);
+}
+
+class RxCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* pChar, NimBLEConnInfo& connInfo) override {
+    String rx = String(pChar->getValue().c_str()); rx.trim();
+    if (rx.length() > 0) handleCommand(rx);
+  }
 };
 
-RoomTheme theme;
-int lastThemePeriod = -1;
-
-int getTimePeriod(int h) {
-  if (h >= 6 && h < 12) return 0;   // Morning
-  if (h >= 12 && h < 18) return 1;  // Afternoon
-  if (h >= 18 && h < 20) return 2;  // Sunset
-  return 3;                         // Night
-}
-
-void updateRoomTheme() {
-  lastThemePeriod = getTimePeriod(hours);
-  if (lastThemePeriod == 0) {
-    theme = { 0xCE59, 0xDF1B, 0x9CD3, 0xB46A, 0x9387, 0x667F, false, false };
-  } else if (lastThemePeriod == 1) {
-    theme = { 0xB596, 0xD6BA, 0x8C51, 0xA3E9, 0x8306, 0x4D9F, false, false };
-  } else if (lastThemePeriod == 2) {
-    theme = { 0x7A8F, 0x9373, 0x5189, 0x7286, 0x51C4, 0xFA68, true, false };
-  } else {
-    theme = { 0x18E6, 0x2148, 0x1084, 0x51A3, 0x38E2, 0x0843, true, true };
+void checkTouchSwipe() {
+  if (ts.touched()) {
+    int screenX = map(ts.getPoint().x, 300, 3800, 0, 320);
+    if (!isTouching) { isTouching = true; touchStartX = screenX; }
+    touchLastX = screenX;
+  } else if (isTouching) {
+    isTouching = false;
+    int deltaX = touchLastX - touchStartX;
+    if (millis() - lastSwipeTime > 350 && abs(deltaX) > 55) {
+      lastSwipeTime = millis();
+      if (deltaX > 0) switchMode(MODE_CHAR);
+      else switchMode(MODE_CLOCK);
+    }
   }
 }
 
-template <typename GFX>
-void fillQuad(GFX& g, int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3, uint16_t col) {
-  g.fillTriangle(x0, y0, x1, y1, x2, y2, col);
-  g.fillTriangle(x0, y0, x2, y2, x3, y3, col);
+void setup() {
+  Serial.begin(115200);
+  pinMode(TFT_LED, OUTPUT); digitalWrite(TFT_LED, HIGH);
+  pinMode(MODE_BTN_PIN, INPUT_PULLUP);
+
+  SPI.begin(TFT_CLK, -1, TFT_MOSI, TFT_CS);
+  tft.begin(40000000); // 40MHz SPI for fast, flicker-free rendering
+  tft.setRotation(1);
+
+  touchSPI.begin(T_CLK, T_DO, T_DIN, T_CS);
+  ts.begin(touchSPI); ts.setRotation(1);
+
+  WiFi.mode(WIFI_STA); WiFi.begin(WIFI_SSID, WIFI_PASS);
+  configTime(GMT_OFFSET_SEC, 0, "sg.pool.ntp.org", "pool.ntp.org");
+
+  NimBLEDevice::init("AnimeClock");
+  NimBLEServer* pServer = NimBLEDevice::createServer();
+  NimBLEService* pService = pServer->createService(SERVICE_UUID);
+  pService->createCharacteristic(CHAR_UUID_RX, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR)->setCallbacks(new RxCallbacks());
+  pService->start();
+  NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
+  pAdv->setName("AnimeClock"); pAdv->enableScanResponse(true); pAdv->start();
+
+  lastSecondTick = millis();
+  enterClockMode(); updateClockMode(true);
 }
 
-template <typename GFX>
-void renderRoomSlice(GFX& g, int ox, int oy) {
-  // 1. 3D Corner Walls & Perspective Wood Floor
-  g.fillRect(52 - ox, 0 - oy, 268, 168, theme.backWall);
-  fillQuad(g, 0 - ox, 0 - oy, 52 - ox, 0 - oy, 52 - ox, 168 - oy, 0 - ox, 198 - oy, theme.leftWall);
-  g.drawLine(52 - ox, 0 - oy, 52 - ox, 168 - oy, theme.trim);
-
-  g.fillRect(52 - ox, 162 - oy, 268, 6, theme.trim);
-  fillQuad(g, 0 - ox, 192 - oy, 52 - ox, 162 - oy, 52 - ox, 168 - oy, 0 - ox, 198 - oy, theme.trim);
-
-  g.fillRect(0 - ox, 168 - oy, 320, 72, theme.floorLight);
-  fillQuad(g, 0 - ox, 0 - oy, 52 - ox, 0 - oy, 52 - ox, 168 - oy, 0 - ox, 198 - oy, theme.leftWall);
-  fillQuad(g, 0 - ox, 192 - oy, 52 - ox, 162 - oy, 52 - ox, 168 - oy, 0 - ox, 198 - oy, theme.trim);
-
-  for (int y = 178; y < 240; y += 14) {
-    g.drawFastHLine(52 - ox, y - oy, 268, theme.floorDark);
-    g.drawLine(0 - ox, y + 30 - oy, 52 - ox, y - oy, theme.floorDark);
+void loop() {
+  if (Serial.available()) { String in = Serial.readStringUntil('\n'); in.trim(); if (in.length() > 0) handleCommand(in); }
+  checkTouchSwipe();
+  if (digitalRead(MODE_BTN_PIN) == LOW && (millis() - lastBtnPress > 350)) {
+    lastBtnPress = millis();
+    switchMode(currentMode == MODE_CLOCK ? MODE_CHAR : MODE_CLOCK);
   }
-  g.drawLine(120 - ox, 168 - oy, 95 - ox, 240 - oy, theme.floorDark);
-  g.drawLine(215 - ox, 168 - oy, 230 - ox, 240 - oy, theme.floorDark);
-
-  // 2. 3D Angled Window on Left Wall
-  fillQuad(g, 8 - ox, 22 - oy, 44 - ox, 10 - oy, 44 - ox, 84 - oy, 8 - ox, 102 - oy, 0xFFFF);
-  fillQuad(g, 11 - ox, 26 - oy, 41 - ox, 16 - oy, 41 - ox, 78 - oy, 11 - ox, 94 - oy, theme.sky);
-  g.drawLine(26 - ox, 21 - oy, 26 - ox, 86 - oy, 0xFFFF);
-  g.drawLine(11 - ox, 60 - oy, 41 - ox, 47 - oy, 0xFFFF);
-  if (theme.isNight) g.fillCircle(19 - ox, 38 - oy, 3, 0xFFE0);
-  else g.fillCircle(33 - ox, 30 - oy, 4, 0xFFE0);
-
-  // 3. BIGGER 3D STANDING BOOKSHELF (Back-Right Wall, x: 224..312, y: 18..168)
-  fillQuad(g, 224 - ox, 18 - oy, 298 - ox, 18 - oy, 312 - ox, 25 - oy, 238 - ox, 25 - oy, 0xB46A); // 3D Top
-  g.fillRect(224 - ox, 18 - oy, 74, 150, 0x8263); // Wide Front Face
-  fillQuad(g, 298 - ox, 18 - oy, 312 - ox, 25 - oy, 312 - ox, 174 - oy, 298 - ox, 168 - oy, 0x51A2); // 3D Right Side
-  g.drawRect(224 - ox, 18 - oy, 74, 150, 0x30C0);
-
-  // 4 Wide Recessed Shelves
-  int shelfY[4] = { 26, 61, 96, 131 };
-  for (int s = 0; s < 4; s++) {
-    g.fillRect(229 - ox, shelfY[s] - oy, 64, 29, 0x4101);
-    g.fillRect(229 - ox, shelfY[s] + 26 - oy, 64, 3, 0x9304);
+  if (!wifiSynced && WiFi.status() == WL_CONNECTED) {
+    syncFromNTP();
+    if (wifiSynced && currentMode == MODE_CLOCK) updateClockMode(true);
   }
-  // Shelf 1: Colorful Books + Trophy
-  g.fillRect(232 - ox, 33 - oy, 7, 19, 0xF8B2);
-  g.fillRect(240 - ox, 35 - oy, 6, 17, 0x07FF);
-  g.fillRect(247 - ox, 32 - oy, 7, 20, 0xFFE0);
-  g.fillRect(255 - ox, 36 - oy, 6, 16, 0x3B7D);
-  g.fillCircle(280 - ox, 43 - oy, 6, 0xFFE0); // Gold trophy/globe
-  // Shelf 2: Encyclopedia Set + Retro Game Boxes
-  g.fillRect(233 - ox, 68 - oy, 8, 19, 0x07E0);
-  g.fillRect(242 - ox, 68 - oy, 8, 19, 0x07E0);
-  g.fillRect(251 - ox, 68 - oy, 8, 19, 0x07E0);
-  g.fillRect(268 - ox, 71 - oy, 10, 16, 0xF800);
-  g.fillRect(279 - ox, 73 - oy, 10, 14, 0x07FF);
-  // Shelf 3: Leaning Books & Toy Car
-  g.fillRect(232 - ox, 103 - oy, 7, 19, 0xFA68);
-  g.fillRect(240 - ox, 105 - oy, 7, 17, 0x867F);
-  g.fillRoundRect(262 - ox, 112 - oy, 22, 9, 3, 0xF8B2);
-  g.fillCircle(267 - ox, 121 - oy, 3, 0x0000);
-  g.fillCircle(279 - ox, 121 - oy, 3, 0x0000);
-  // Shelf 4: Storage Bins
-  g.fillRoundRect(233 - ox, 138 - oy, 26, 18, 3, 0x3B7D);
-  g.fillRoundRect(263 - ox, 138 - oy, 26, 18, 3, 0xF8B2);
-
-  // 4. 3D STUDY TABLE (Left-Center, x: 18..164, y: 118..208)
-  // Back Table Legs (Darker 3D depth)
-  g.fillRect(36 - ox, 132 - oy, 6, 54, 0x51A2);
-  g.fillRect(154 - ox, 132 - oy, 6, 54, 0x51A2);
-
-  // 3D Desk Top Surface + Front Drawer Apron + Right 3D Edge
-  fillQuad(g, 32 - ox, 124 - oy, 164 - ox, 124 - oy, 150 - ox, 138 - oy, 18 - ox, 138 - oy, 0xC50B); // 3D Top
-  g.fillRect(18 - ox, 138 - oy, 132, 12, 0x8263); // Front apron
-  fillQuad(g, 150 - ox, 138 - oy, 164 - ox, 124 - oy, 164 - ox, 136 - oy, 150 - ox, 150 - oy, 0x51A2); // Right side
-  g.drawRect(18 - ox, 138 - oy, 132, 12, 0x30C0);
-  g.drawLine(84 - ox, 138 - oy, 84 - ox, 150 - oy, 0x30C0);
-  g.fillRect(46 - ox, 143 - oy, 12, 3, 0xFFE0);
-  g.fillRect(112 - ox, 143 - oy, 12, 3, 0xFFE0);
-
-  // Front 3D Table Legs
-  g.fillRect(22 - ox, 150 - oy, 8, 60, 0x8263);
-  g.fillRect(138 - ox, 150 - oy, 8, 60, 0x8263);
-
-  // Desk Lamp (Left edge of table)
-  g.fillRect(28 - ox, 131 - oy, 14, 3, 0x7BEF);
-  g.drawLine(34 - ox, 131 - oy, 30 - ox, 111 - oy, 0x7BEF);
-  g.drawLine(30 - ox, 111 - oy, 40 - ox, 102 - oy, 0x7BEF);
-  g.fillTriangle(34 - ox, 106 - oy, 50 - ox, 106 - oy, 42 - ox, 96 - oy, theme.lampOn ? 0xFFE0 : 0xD69A);
-  if (theme.lampOn) g.fillTriangle(34 - ox, 106 - oy, 50 - ox, 106 - oy, 58 - ox, 134 - oy, 0x5288);
+  if (millis() - lastAnimTick >= 33) {
+    lastAnimTick = millis();
+    if (currentMode == MODE_CLOCK) animClockBar();
+    else if (currentMode == MODE_CHAR) animCharMode();
+  }
+  if (millis() - lastSecondTick >= 1000) {
+    lastSecondTick += 1000;
+    if (++seconds >= 60) {
+      seconds = 0;
+      if (++minutes >= 60) { minutes = 0; hours = (hours + 1) % 24; syncFromNTP(); }
+    }
+    if (currentMode == MODE_CLOCK) updateClockMode(false);
+  }
 }
-
