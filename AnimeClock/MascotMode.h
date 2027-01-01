@@ -190,10 +190,3 @@ void animCharMode() {
     renderMascotAtDesk(blinking, waveAngle, isWaving, typeFrame);
   }
 }
-
-
-  if (isWaving || blinking != prevBlinking) {
-    prevBlinking = blinking;
-    renderMascotOnCanvas(blinking, waveAngle, isWaving);
-  }
-}
