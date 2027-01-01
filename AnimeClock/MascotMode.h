@@ -83,6 +83,7 @@ void renderMascotAtDesk(bool blinking, float waveAngle, bool isWaving, int typeF
   int cx = 146 - CANV_X;
   int cy = 114 - CANV_Y;
 
+  // Swivel Chair
   mascotCanvas.fillRoundRect(cx + 16, cy + 4, 9, 28, 3, 0x2A99);
   mascotCanvas.drawRoundRect(cx + 16, cy + 4, 9, 28, 3, M_OUTLINE);
   mascotCanvas.fillRoundRect(cx - 12, cy + 28, 34, 7, 3, 0x3B7D);
@@ -92,9 +93,11 @@ void renderMascotAtDesk(bool blinking, float waveAngle, bool isWaving, int typeF
   mascotCanvas.fillCircle(cx - 10, cy + 73, 2, M_OUTLINE);
   mascotCanvas.fillCircle(cx + 18, cy + 73, 2, M_OUTLINE);
 
+  // Hot-Pink Shorts
   mascotCanvas.fillRoundRect(cx - 14, cy + 22, 22, 10, 3, M_PANTS_PINK);
   mascotCanvas.drawRoundRect(cx - 14, cy + 22, 22, 10, 3, M_OUTLINE);
 
+  // Legs & White Sneakers
   mascotCanvas.fillRect(cx - 12, cy + 32, 4, 16, M_OUTLINE);
   mascotCanvas.fillRect(cx - 5,  cy + 32, 4, 16, M_OUTLINE);
 
@@ -106,19 +109,22 @@ void renderMascotAtDesk(bool blinking, float waveAngle, bool isWaving, int typeF
   mascotCanvas.drawRoundRect(cx - 13, cy + 48, 13, 10, 4, M_OUTLINE);
   mascotCanvas.drawFastHLine(cx - 10, cy + 52, 5, M_OUTLINE);
 
+  // Left Arm (Reaching forward to keyboard/mouse)
   int typeBob = isWaving ? 0 : (typeFrame * 2);
   drawThickSeg(mascotCanvas, cx - 10, cy + 14, cx - 22, cy + 18, 2, M_OUTLINE);
   drawThickSeg(mascotCanvas, cx - 22, cy + 18, cx - 32, cy + 15 - typeBob, 2, M_OUTLINE);
   mascotCanvas.fillCircle(cx - 32, cy + 15 - typeBob, 4, M_HAND_GREY);
   mascotCanvas.drawCircle(cx - 32, cy + 15 - typeBob, 4, M_OUTLINE);
 
+  // Cyan-Blue T-Shirt Torso
   mascotCanvas.fillRoundRect(cx - 12, cy + 6, 24, 18, 4, M_SHIRT_CYAN);
   mascotCanvas.drawRoundRect(cx - 12, cy + 6, 24, 18, 4, M_OUTLINE);
 
+  // Right Arm (Clean arm with no triangle sleeve!)
   if (isWaving) {
-    int rShX = cx + 6, rShY = cy + 13;
-    int rElX = cx + 18, rElY = cy + 12;
-    int rHdX = cx + 22 + (int)(waveAngle * 8.0f);
+    int rShX = cx + 8, rShY = cy + 13;
+    int rElX = cx + 19, rElY = cy + 12;
+    int rHdX = cx + 23 + (int)(waveAngle * 8.0f);
     int rHdY = cy - 1  + (int)(fabs(waveAngle) * 3.0f);
     drawThickSeg(mascotCanvas, rShX, rShY, rElX, rElY, 2, M_OUTLINE);
     drawThickSeg(mascotCanvas, rElX, rElY, rHdX, rHdY, 2, M_OUTLINE);
@@ -132,18 +138,18 @@ void renderMascotAtDesk(bool blinking, float waveAngle, bool isWaving, int typeF
     mascotCanvas.drawCircle(cx - 26, cy + 16 - rTypeBob, 4, M_OUTLINE);
   }
 
-  mascotCanvas.fillTriangle(cx - 2, cy + 7, cx + 14, cy + 13, cx + 4, cy + 18, M_SHIRT_CYAN);
-  mascotCanvas.drawLine(cx - 2, cy + 7, cx + 14, cy + 13, M_OUTLINE);
-  mascotCanvas.drawLine(cx + 14, cy + 13, cx + 4, cy + 18, M_OUTLINE);
-
-  mascotCanvas.fillRoundRect(cx - 18, cy - 16, 36, 22, 6, M_HEAD_FILL);
-  drawOutlinedSpike(cx - 20, cy - 25, cx - 20, cy - 10, cx - 7, cy - 15);
+  // Spiky Charcoal Head (Clean bottom edge — zero stray pixels!)
+  mascotCanvas.fillRoundRect(cx - 19, cy - 16, 38, 22, 6, M_HEAD_FILL);
+  drawOutlinedSpike(cx - 20, cy - 25, cx - 19, cy - 10, cx - 7, cy - 15);
   drawOutlinedSpike(cx,      cy - 29, cx - 8,  cy - 14, cx + 8, cy - 14);
-  drawOutlinedSpike(cx + 20, cy - 25, cx + 7,  cy - 15, cx + 20, cy - 10);
-  drawOutlinedSpike(cx - 29, cy - 4,  cx - 18, cy - 13, cx - 16, cy + 3);
-  drawOutlinedSpike(cx + 29, cy - 4,  cx + 18, cy - 13, cx + 16, cy + 3);
-  mascotCanvas.drawFastHLine(cx - 19, cy + 6, 38, M_OUTLINE);
+  drawOutlinedSpike(cx + 20, cy - 25, cx + 7,  cy - 15, cx + 19, cy - 10);
+  drawOutlinedSpike(cx - 29, cy - 4,  cx - 18, cy - 13, cx - 17, cy + 2);
+  drawOutlinedSpike(cx + 29, cy - 4,  cx + 18, cy - 13, cx + 17, cy + 2);
+  mascotCanvas.drawRoundRect(cx - 19, cy - 16, 38, 22, 6, M_OUTLINE);
+  // Re-fill inner head core slightly so inner spike seams stay smooth
+  mascotCanvas.fillRoundRect(cx - 17, cy - 14, 34, 18, 5, M_HEAD_FILL);
 
+  // Big White Oval Eyes
   int eyeShiftX = isWaving ? 0 : -5;
   if (blinking) {
     mascotCanvas.fillRoundRect(cx - 12 + eyeShiftX, cy - 5, 9, 3, 1, 0xFFFF);
@@ -190,3 +196,4 @@ void animCharMode() {
     renderMascotAtDesk(blinking, waveAngle, isWaving, typeFrame);
   }
 }
+
